@@ -2,7 +2,7 @@
 
 ## Context
 - Proyek: GEODIN GIS, WebGIS Laravel + GeoServer + PostGIS. Detail lengkap di `PROJECT.md`, riwayat perubahan di `CHANGELOG.md`.
-- Bukan repo git. README masih template Laravel; jangan andalkan README.
+- Repo git lokal sudah diinisialisasi (branch `main`, remote belum ada). README masih template Laravel; jangan andalkan README.
 - `AGENTS.md` ini panduan utama yang auto-loaded; tidak ada `CLAUDE.md`/`.cursorrules`/`opencode.json`.
 
 ## Status
@@ -62,5 +62,5 @@
 - UI mobile sudah diperbaiki dengan viewport meta, `100dvh`, sidebar `85vw/max 350px`, dan padding bawah list katalog (`env(safe-area-inset-bottom)`). Pertahankan saat mengubah layout; rebuild aset setelahnya.
 - Jangan buka popup baru saat animasi zoom masih berjalan; tutup popup lama sebelum fly dan buka setelah `moveend` + delay. Hindari menghapus-buat ulang WMS layer saat hanya opacity/filter berubah.
 - Komentar/komunikasi kode kebanyakan Bahasa Indonesia; jangan tambah komentar baru kecuali perlu.
-- Jangan commit/jalankan operasi git; folder ini belum repo git.
+- Commit hanya jika diminta; belum ada remote git.
 - Saat user minta checkpoint (`simpan konteks`/`checkpoint`) atau resume, update bagian Status/Next steps di file ini dan simpan fakta durable ke memory MCP tanpa secret.

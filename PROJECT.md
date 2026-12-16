@@ -76,10 +76,10 @@ php artisan serve        # atau composer dev
 - **Optimasi performa peta sudah diterapkan**: tile `GetMap` tanpa filter lewat GeoWebCache dengan `Cache-Control`; route proxy tile pindah ke middleware `api` tanpa session/CSRF; layer aktif diperbarui in-place (opacity/filter tidak reload semua tile); klik fitur me-reuse respons identify; tabel memakai `AbortController`; legenda lazy-load; cache kapabilitas GeoServer + bbox layer.
 - **Sudah diverifikasi**: `php artisan test` 20 pass, proxy tile live mengembalikan `image/png` 200 dengan cache header; build aset sukses.
 - **Belum di-deploy** (konfirmasi pemilik proyek). Lingkungan saat ini lokal/Herd.
-- Bukan repo git; README belum diganti.
+- Repo git lokal sudah diinisialisasi (branch `main`, commit awal tersimpan, remote belum ada); README belum diganti.
 
 ## 7. TODO dan saran langkah berikutnya
-- Ganti README template Laravel dengan dokumentasi proyek; inisialisasi git dan commit awal.
+- Ganti README template Laravel dengan dokumentasi proyek; tambahkan remote git bila diperlukan.
 - Jalankan `php artisan test` dan `vendor/bin/pint` untuk baseline.
 - Putuskan kebijakan akses guest: saat ini tile peta publik, tetapi tabel/identify/zoom/bounds butuh login.
 - Perketat lagi proxy tile WMS (validasi layer terhadap DB/publik) bila kebijakan akses publik diperketat.
