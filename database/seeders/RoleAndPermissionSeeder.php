@@ -100,11 +100,13 @@ class RoleAndPermissionSeeder extends Seeder
         // ---------------------------------------------------------------
         // Default Users
         // ---------------------------------------------------------------
+        $seedPassword = env('SEED_PASSWORD', \Illuminate\Support\Str::random(32));
+
         $sa = User::firstOrCreate(
             ['email' => 'superadmin@example.com'],
             [
                 'name'     => 'Super Admin',
-                'password' => Hash::make('password'),
+                'password' => Hash::make($seedPassword),
             ]
         );
         $sa->syncRoles('super_admin');
@@ -113,7 +115,7 @@ class RoleAndPermissionSeeder extends Seeder
             ['email' => 'admin@example.com'],
             [
                 'name'     => 'Admin GIS',
-                'password' => Hash::make('password'),
+                'password' => Hash::make($seedPassword),
             ]
         );
         $adm->syncRoles('admin');
@@ -122,7 +124,7 @@ class RoleAndPermissionSeeder extends Seeder
             ['email' => 'viewer@example.com'],
             [
                 'name'     => 'Viewer',
-                'password' => Hash::make('password'),
+                'password' => Hash::make($seedPassword),
             ]
         );
         $viewer->syncRoles('viewer');
