@@ -92,6 +92,7 @@ class MapControllerTest extends TestCase
 
     public function test_proxy_identify_endpoint(): void
     {
+        $this->makeLayer(true);
         Http::fake([
             '*/wms*' => Http::response(['features' => [['id' => 1]]], 200)
         ]);
@@ -111,6 +112,7 @@ class MapControllerTest extends TestCase
 
     public function test_proxy_get_feature_endpoint(): void
     {
+        $this->makeLayer(true);
         Http::fake([
             '*/ows*' => Http::response(['features' => [['id' => 1]]], 200)
         ]);
@@ -126,6 +128,7 @@ class MapControllerTest extends TestCase
 
     public function test_wms_tile_proxy_uses_geowebcache_and_cache_header(): void
     {
+        $this->makeLayer(true);
         Http::fake([
             '*/gwc/service/wms*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png']),
         ]);
@@ -134,7 +137,7 @@ class MapControllerTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertHeader('Content-Type', 'image/png');
-        $this->assertStringContainsString('public', $response->headers->get('Cache-Control'));
+        $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
         Http::assertSent(function ($request) {
             return str_contains($request->url(), '/gwc/service/wms')
                 && !str_contains($request->url(), '_t=');
@@ -143,6 +146,7 @@ class MapControllerTest extends TestCase
 
     public function test_wms_tile_proxy_uses_standard_wms_for_cql_filter(): void
     {
+        $this->makeLayer(true);
         Http::fake([
             '*/webgis/wms*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png']),
         ]);
@@ -158,5 +162,23 @@ class MapControllerTest extends TestCase
         $response = $this->get('/api/map/wms-tile?SERVICE=WMS&REQUEST=GetMap&LAYERS=topp:states&FORMAT=image/png');
 
         $response->assertStatus(403);
+    }
+
+    public function test_guest_cannot_get_tiles_of_private_layer(): void
+    {
+        $this->makeLayer(false);
+        Http::fake();
+
+        $this->get('/api/map/wms-tile?SERVICE=WMS&REQUEST=GetMap&LAYERS=webgis:jalan_utama&FORMAT=image/png')
+            ->assertStatus(403);
+        Http::assertNothingSent();
+    }
+
+    private function makeLayer(bool $public): Layer
+    {
+        return Layer::create([
+            'name' => 'jalan_utama', 'title' => 'Jalan Utama', 'workspace' => 'webgis',
+            'datastore' => 'pg_store', 'is_published' => true, 'is_public' => $public,
+        ]);
     }
 }

@@ -26,6 +26,41 @@ class MapController extends Controller
         $this->exportService = $exportService;
     }
 
+    /** Aturan akses layer: publik, admin, atau user yang ditugaskan. */
+    private function canSeeLayer(string $layerId): bool
+    {
+        [$ws, $name] = array_pad(explode(':', $layerId, 2), 2, null);
+        if ($name === null || strcasecmp($ws, (string) config('geoserver.workspace')) !== 0) {
+            return false;
+        }
+        $layer = Layer::where('name', $name)->first();
+        if (!$layer) return false;
+        if ($layer->is_public) return true;
+        $user = auth()->user();
+        if (!$user) return false;
+
+        return $user->hasAnyRole(['super_admin', 'admin'])
+            || $layer->users()->where('users.id', $user->id)->exists();
+    }
+
+    /** Buang atribut yang tidak diizinkan dari respons GeoServer. */
+    private function filterProperties(?array $json, string $layerId): array
+    {
+        $allowed = $this->layerService->getAllowedColumns(
+            $this->layerService->getTableName($layerId), auth()->user()
+        ) ?? [];
+        $json ??= ['features' => []];
+        if (!in_array('*', $allowed)) {
+            foreach ($json['features'] ?? [] as $i => $feature) {
+                if (!isset($feature['properties'])) continue;
+                $json['features'][$i]['properties'] = array_intersect_key(
+                    $feature['properties'] ?? [], array_flip($allowed)
+                );
+            }
+        }
+        return $json;
+    }
+
     public function index()
     {
         return view('frontend.map');
@@ -234,6 +269,8 @@ XML;
         $srs     = $request->query('srs', 'EPSG:4326');
         $cqlFilter = $request->query('cql_filter', '');
 
+        abort_unless($this->canSeeLayer((string) $layerId), 403);
+
         $baseUrl   = rtrim(config('geoserver.url'), '/');
         $workspace = config('geoserver.workspace');
         $gsUser    = config('geoserver.user');
@@ -267,7 +304,7 @@ XML;
                 return response()->json(['features' => []], 200);
             }
 
-            return response()->json($response->json());
+            return response()->json($this->filterProperties($response->json(), $layerId));
         } catch (\Exception $e) {
             return response()->json(['features' => []], 200);
         }
@@ -281,6 +318,11 @@ XML;
     {
         $layerId   = $request->query('layer', '');
         $featureId = $request->query('featureId', '');
+
+        abort_unless($this->canSeeLayer((string) $layerId), 403);
+        // featureID harus milik layer yang sama
+        $pattern = '/^' . preg_quote($this->layerService->getTableName($layerId), '/') . '\.[A-Za-z0-9_-]+$/';
+        abort_unless(preg_match($pattern, (string) $featureId) === 1, 403);
 
         $baseUrl   = rtrim(config('geoserver.url'), '/');
         $workspace = config('geoserver.workspace');
@@ -305,7 +347,7 @@ XML;
                 return response()->json(['features' => []], 200);
             }
 
-            return response()->json($response->json());
+            return response()->json($this->filterProperties($response->json(), $layerId));
         } catch (\Exception $e) {
             return response()->json(['features' => []], 200);
         }
@@ -385,6 +427,15 @@ XML;
             return response('', 400);
         }
 
+        // Periksa LAYERS dan LAYER sekaligus agar tidak bisa diselundupkan
+        $requested = $layers;
+        if (!empty($incoming['LAYER'])) {
+            $requested[] = $incoming['LAYER'];
+        }
+        foreach ($requested as $layerName) {
+            abort_unless($this->canSeeLayer($layerName), 403);
+        }
+
         foreach ($layers as $layerName) {
             if (!preg_match('/^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/', $layerName)) {
                 return response('', 400);
@@ -451,7 +502,7 @@ XML;
 
             return response($response->body(), 200, [
                 'Content-Type'  => $contentType,
-                'Cache-Control' => 'public, max-age=' . $maxAge,
+                'Cache-Control' => 'private, max-age=' . $maxAge,
             ]);
         } catch (\Throwable $e) {
             return response('', 502);

@@ -10,6 +10,16 @@ Route::get('/', function () {
     return view('frontend.map');
 })->name('frontend.map');
 
+// Tile WMS: tamu boleh, tetapi hak akses layer dicek di controller
+Route::get('/api/map/wms-tile', [MapController::class, 'proxyWmsTile'])->name('map.api.wms-tile');
+
+// Halaman baru: globe (peta lama tetap di "/")
+Route::get('/peta-baru', function () {
+    return view('frontend.globe', [
+        'layers' => app(\App\Livewire\MapSidebar::class)->getLayersProperty(),
+    ]);
+})->name('frontend.globe');
+
 // Semua route yang butuh login + rate limiting
 Route::middleware(['auth', 'throttle:60,1'])->group(function () {
 
