@@ -1,0 +1,323 @@
+diff --git a/app/Http/Controllers/MapController.php b/app/Http/Controllers/MapController.php
+index f6284ac..fd7e339 100644
+--- a/app/Http/Controllers/MapController.php
++++ b/app/Http/Controllers/MapController.php
+@@ -26,6 +26,41 @@ public function __construct(MapLayerService $layerService, CqlFilterService $cql
+         $this->exportService = $exportService;
+     }
+ 
++    /** Aturan akses layer: publik, admin, atau user yang ditugaskan. */
++    private function canSeeLayer(string $layerId): bool
++    {
++        [$ws, $name] = array_pad(explode(':', $layerId, 2), 2, null);
++        if ($name === null || strcasecmp($ws, (string) config('geoserver.workspace')) !== 0) {
++            return false;
++        }
++        $layer = Layer::where('name', $name)->first();
++        if (!$layer) return false;
++        if ($layer->is_public) return true;
++        $user = auth()->user();
++        if (!$user) return false;
++
++        return $user->hasAnyRole(['super_admin', 'admin'])
++            || $layer->users()->where('users.id', $user->id)->exists();
++    }
++
++    /** Buang atribut yang tidak diizinkan dari respons GeoServer. */
++    private function filterProperties(?array $json, string $layerId): array
++    {
++        $allowed = $this->layerService->getAllowedColumns(
++            $this->layerService->getTableName($layerId), auth()->user()
++        ) ?? [];
++        $json ??= ['features' => []];
++        if (!in_array('*', $allowed)) {
++            foreach ($json['features'] ?? [] as $i => $feature) {
++                if (!isset($feature['properties'])) continue;
++                $json['features'][$i]['properties'] = array_intersect_key(
++                    $feature['properties'] ?? [], array_flip($allowed)
++                );
++            }
++        }
++        return $json;
++    }
++
+     public function index()
+     {
+         return view('frontend.map');
+@@ -234,6 +269,8 @@ public function proxyIdentify(Request $request)
+         $srs     = $request->query('srs', 'EPSG:4326');
+         $cqlFilter = $request->query('cql_filter', '');
+ 
++        abort_unless($this->canSeeLayer((string) $layerId), 403);
++
+         $baseUrl   = rtrim(config('geoserver.url'), '/');
+         $workspace = config('geoserver.workspace');
+         $gsUser    = config('geoserver.user');
+@@ -267,7 +304,7 @@ public function proxyIdentify(Request $request)
+                 return response()->json(['features' => []], 200);
+             }
+ 
+-            return response()->json($response->json());
++            return response()->json($this->filterProperties($response->json(), $layerId));
+         } catch (\Exception $e) {
+             return response()->json(['features' => []], 200);
+         }
+@@ -282,6 +319,11 @@ public function proxyGetFeature(Request $request)
+         $layerId   = $request->query('layer', '');
+         $featureId = $request->query('featureId', '');
+ 
++        abort_unless($this->canSeeLayer((string) $layerId), 403);
++        // featureID harus milik layer yang sama
++        $pattern = '/^' . preg_quote($this->layerService->getTableName($layerId), '/') . '\.[A-Za-z0-9_-]+$/';
++        abort_unless(preg_match($pattern, (string) $featureId) === 1, 403);
++
+         $baseUrl   = rtrim(config('geoserver.url'), '/');
+         $workspace = config('geoserver.workspace');
+         $gsUser    = config('geoserver.user');
+@@ -305,7 +347,7 @@ public function proxyGetFeature(Request $request)
+                 return response()->json(['features' => []], 200);
+             }
+ 
+-            return response()->json($response->json());
++            return response()->json($this->filterProperties($response->json(), $layerId));
+         } catch (\Exception $e) {
+             return response()->json(['features' => []], 200);
+         }
+@@ -385,6 +427,15 @@ public function proxyWmsTile(Request $request)
+             return response('', 400);
+         }
+ 
++        // Periksa LAYERS dan LAYER sekaligus agar tidak bisa diselundupkan
++        $requested = $layers;
++        if (!empty($incoming['LAYER'])) {
++            $requested[] = $incoming['LAYER'];
++        }
++        foreach ($requested as $layerName) {
++            abort_unless($this->canSeeLayer($layerName), 403);
++        }
++
+         foreach ($layers as $layerName) {
+             if (!preg_match('/^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/', $layerName)) {
+                 return response('', 400);
+@@ -451,7 +502,7 @@ public function proxyWmsTile(Request $request)
+ 
+             return response($response->body(), 200, [
+                 'Content-Type'  => $contentType,
+-                'Cache-Control' => 'public, max-age=' . $maxAge,
++                'Cache-Control' => 'private, max-age=' . $maxAge,
+             ]);
+         } catch (\Throwable $e) {
+             return response('', 502);
+diff --git a/resources/views/frontend/globe.blade.php b/resources/views/frontend/globe.blade.php
+new file mode 100644
+index 0000000..0a0ab7d
+--- /dev/null
++++ b/resources/views/frontend/globe.blade.php
+@@ -0,0 +1,108 @@
++<!doctype html>
++<html lang="id">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>GEODIN GIS</title>
++<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
++<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap">
++<style>
++:root{--bg:#07131f;--panel:#0e2031;--line:#23405a;--text:#e6eef5;--muted:#93a9bd;--accent:#f2b134}
++*{box-sizing:border-box}
++html,body,#map{margin:0;height:100%}
++body{background:var(--bg);color:var(--text);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
++aside{position:absolute;top:12px;left:12px;width:300px;max-height:calc(100% - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;z-index:2}
++summary{padding:12px 16px;font-weight:600;font-size:16px;cursor:pointer}
++section{padding:12px 16px;border-top:1px solid var(--line)}
++h2{font-size:14px;margin:0 0 8px;color:var(--muted)}
++label{display:flex;gap:8px;align-items:center;cursor:pointer}
++input{accent-color:var(--accent)}
++input[type=range]{width:100%}
++select{width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px}
++.layer{margin-bottom:12px}
++.layer img{display:none;max-width:100%;background:#fff;border-radius:4px;padding:4px}
++.layer.on img{display:block}
++:focus-visible{outline:2px solid var(--accent)}
++@media(max-width:600px){aside{top:auto;bottom:12px;right:12px;width:auto;max-height:55%}}
++</style>
++</head>
++<body>
++<div id="map"></div>
++<aside>
++  <details open>
++    <summary>GEODIN GIS</summary>
++    <section>
++      <h2>Peta dasar</h2>
++      <select id="base" aria-label="Peta dasar"><option value="dark">Gelap</option><option value="sat">Satelit</option></select>
++      <label><input type="checkbox" id="terrain"> Terrain 3D</label>
++    </section>
++    <section>
++      <h2>Layer</h2>
++      @forelse(collect($layers)->groupBy(fn ($l) => $l['project'] ?: 'Lainnya') as $project => $group)
++        <h2>{{ $project }}</h2>
++        @foreach($group as $layer)
++          <div class="layer" data-id="{{ $layer['id'] }}">
++            <label><input type="checkbox"> {{ $layer['title'] }}</label>
++            <input type="range" min="0" max="100" value="100" aria-label="Transparansi {{ $layer['title'] }}">
++            <img alt="Legenda {{ $layer['title'] }}">
++          </div>
++        @endforeach
++      @empty
++        <p>Belum ada layer. Login atau cek koneksi GeoServer.</p>
++      @endforelse
++    </section>
++  </details>
++</aside>
++<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
++<script>
++const wms = @json(url('/api/map/wms-tile'));
++const raster = (url, attribution) => ({type:'raster', tiles:[url], tileSize:256, attribution});
++const map = new maplibregl.Map({
++  container:'map', center:[117,-2], zoom:3.5, maxPitch:75,
++  style:{
++    version:8,
++    projection:{type:'globe'},
++    sources:{
++      dark:raster('https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png','© OpenStreetMap, © CARTO'),
++      sat:raster('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','© Esri'),
++      dem:{type:'raster-dem', encoding:'terrarium', tileSize:256, maxzoom:15,
++           tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png']}
++    },
++    layers:[
++      {id:'dark', type:'raster', source:'dark'},
++      {id:'sat', type:'raster', source:'sat', layout:{visibility:'none'}}
++    ],
++    sky:{'atmosphere-blend':['interpolate',['linear'],['zoom'],0,1,6,0]}
++  }
++});
++map.addControl(new maplibregl.NavigationControl({visualizePitch:true}));
++map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
++
++document.getElementById('base').onchange = e => ['dark','sat'].forEach(id =>
++  map.setLayoutProperty(id, 'visibility', id === e.target.value ? 'visible' : 'none'));
++document.getElementById('terrain').onchange = e => {
++  map.setTerrain(e.target.checked ? {source:'dem', exaggeration:1.5} : null);
++  map.easeTo({pitch: e.target.checked ? 60 : 0});
++};
++
++map.on('load', () => document.querySelectorAll('.layer').forEach(el => {
++  const id = el.dataset.id, [check, range] = el.querySelectorAll('input');
++  const update = () => {
++    el.classList.toggle('on', check.checked);
++    if (check.checked && !map.getLayer(id)) {
++      const q = `?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${encodeURIComponent(id)}&STYLES=&FORMAT=image/png&TRANSPARENT=true&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}`;
++      map.addSource(id, raster(wms + q));
++      map.addLayer({id, type:'raster', source:id});
++      el.querySelector('img').src = `${wms}?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=${encodeURIComponent(id)}`;
++    }
++    if (map.getLayer(id)) {
++      map.setLayoutProperty(id, 'visibility', check.checked ? 'visible' : 'none');
++      map.setPaintProperty(id, 'raster-opacity', range.value / 100);
++    }
++  };
++  check.onchange = range.oninput = update;
++  update();
++}));
++</script>
++</body>
++</html>
+diff --git a/routes/api.php b/routes/api.php
+index 35d85f4..c130d4c 100644
+--- a/routes/api.php
++++ b/routes/api.php
+@@ -4,4 +4,4 @@
+ use App\Http\Controllers\MapController;
+ 
+ // Proxy WMS tile publik — tanpa middleware session/CSRF agar request tile cepat.
+-Route::get('/map/wms-tile', [MapController::class, 'proxyWmsTile'])->name('map.api.wms-tile');
++// wms-tile dipindah ke web.php agar sesi login terbaca
+diff --git a/routes/web.php b/routes/web.php
+index 2990226..b11bfba 100644
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -10,6 +10,16 @@
+     return view('frontend.map');
+ })->name('frontend.map');
+ 
++// Tile WMS: tamu boleh, tetapi hak akses layer dicek di controller
++Route::get('/api/map/wms-tile', [MapController::class, 'proxyWmsTile'])->name('map.api.wms-tile');
++
++// Halaman baru: globe (peta lama tetap di "/")
++Route::get('/peta-baru', function () {
++    return view('frontend.globe', [
++        'layers' => app(\App\Livewire\MapSidebar::class)->getLayersProperty(),
++    ]);
++})->name('frontend.globe');
++
+ // Semua route yang butuh login + rate limiting
+ Route::middleware(['auth', 'throttle:60,1'])->group(function () {
+ 
+diff --git a/tests/Feature/MapControllerTest.php b/tests/Feature/MapControllerTest.php
+index 04368b4..090e899 100644
+--- a/tests/Feature/MapControllerTest.php
++++ b/tests/Feature/MapControllerTest.php
+@@ -92,6 +92,7 @@ public function test_normalize_cql_endpoint(): void
+ 
+     public function test_proxy_identify_endpoint(): void
+     {
++        $this->makeLayer(true);
+         Http::fake([
+             '*/wms*' => Http::response(['features' => [['id' => 1]]], 200)
+         ]);
+@@ -111,6 +112,7 @@ public function test_proxy_identify_endpoint(): void
+ 
+     public function test_proxy_get_feature_endpoint(): void
+     {
++        $this->makeLayer(true);
+         Http::fake([
+             '*/ows*' => Http::response(['features' => [['id' => 1]]], 200)
+         ]);
+@@ -126,6 +128,7 @@ public function test_proxy_get_feature_endpoint(): void
+ 
+     public function test_wms_tile_proxy_uses_geowebcache_and_cache_header(): void
+     {
++        $this->makeLayer(true);
+         Http::fake([
+             '*/gwc/service/wms*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png']),
+         ]);
+@@ -134,7 +137,7 @@ public function test_wms_tile_proxy_uses_geowebcache_and_cache_header(): void
+ 
+         $response->assertStatus(200);
+         $response->assertHeader('Content-Type', 'image/png');
+-        $this->assertStringContainsString('public', $response->headers->get('Cache-Control'));
++        $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
+         Http::assertSent(function ($request) {
+             return str_contains($request->url(), '/gwc/service/wms')
+                 && !str_contains($request->url(), '_t=');
+@@ -143,6 +146,7 @@ public function test_wms_tile_proxy_uses_geowebcache_and_cache_header(): void
+ 
+     public function test_wms_tile_proxy_uses_standard_wms_for_cql_filter(): void
+     {
++        $this->makeLayer(true);
+         Http::fake([
+             '*/webgis/wms*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png']),
+         ]);
+@@ -159,4 +163,22 @@ public function test_wms_tile_proxy_rejects_foreign_workspace_layer(): void
+ 
+         $response->assertStatus(403);
+     }
++
++    public function test_guest_cannot_get_tiles_of_private_layer(): void
++    {
++        $this->makeLayer(false);
++        Http::fake();
++
++        $this->get('/api/map/wms-tile?SERVICE=WMS&REQUEST=GetMap&LAYERS=webgis:jalan_utama&FORMAT=image/png')
++            ->assertStatus(403);
++        Http::assertNothingSent();
++    }
++
++    private function makeLayer(bool $public): Layer
++    {
++        return Layer::create([
++            'name' => 'jalan_utama', 'title' => 'Jalan Utama', 'workspace' => 'webgis',
++            'datastore' => 'pg_store', 'is_published' => true, 'is_public' => $public,
++        ]);
++    }
+ }
